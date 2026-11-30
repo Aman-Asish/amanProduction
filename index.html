@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Template Store</title>
+  <style>
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #f2f4f8; color: #1d2433; }
+.card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px #0001; }
+#auth { max-width: 360px; margin: 60px auto; }
+label { display: block; margin: 12px 0 4px; font-weight: 600; }
+input, textarea { width: 100%; padding: 10px; border: 1px solid #ccd2dd; border-radius: 8px; font: inherit; }
+textarea { height: 260px; font-family: monospace; }
+button { margin-top: 12px; padding: 10px 16px; border: 0; border-radius: 8px; background: #3457d5; color: #fff; cursor: pointer; }
+button:disabled { opacity: .5; }
+.secondary { background: #5d6679; }
+.danger { background: #c0392b; }
+#authForm button { width: 100%; }
+header { display: flex; justify-content: space-between; align-items: center; }
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+#list { list-style: none; padding: 0; }
+#list button { width: 100%; margin-top: 6px; text-align: left; background: #e8ecf5; color: #1d2433; overflow-wrap: anywhere; }
+#list button.active { background: #3457d5; color: #fff; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+iframe { width: 100%; height: 400px; border: 1px solid #ccd2dd; border-radius: 8px; background: #fff; }
+#message { text-align: center; min-height: 1.4em; margin: 0 0 8px; color: #8a4b00; }
+@media (max-width: 700px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <p id="message" role="status"></p>
+
+  <section id="auth" class="card">
+    <h1>My Template Store</h1>
+    <form id="authForm">
+      <label for="loginId">Login ID</label>
+      <input id="loginId" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+"
+             title="Letters, numbers and underscore only" autocomplete="username">
+      <label for="password">Password</label>
+      <input id="password" type="password" required minlength="6" autocomplete="current-password">
+      <button type="submit" value="login">Login</button>
+      <button type="submit" value="signup" class="secondary">Create account</button>
+    </form>
+  </section>
+
+  <main id="dashboard" hidden>
+    <header>
+      <h2>Welcome, <span id="userName"></span></h2>
+      <button id="logoutBtn" class="secondary">Logout</button>
+    </header>
+    <div class="layout">
+      <aside class="card">
+        <button id="newBtn">+ New template</button>
+        <ul id="list"></ul>
+      </aside>
+      <section class="card">
+        <label for="title">Template name</label>
+        <input id="title" maxlength="100">
+        <label for="fileInput">Upload an .html file (optional)</label>
+        <input id="fileInput" type="file" accept=".html,.htm">
+        <label for="code">HTML code</label>
+        <textarea id="code" spellcheck="false" placeholder="Paste your HTML here"></textarea>
+        <div class="actions">
+          <button id="saveBtn">Save</button>
+          <button id="downloadBtn" class="secondary">Download</button>
+          <button id="deleteBtn" class="danger">Delete</button>
+        </div>
+        <h3>Preview</h3>
+        <!-- No allow-same-origin: template code cannot read the login session -->
+        <iframe id="preview" sandbox="allow-scripts" title="Template preview"></iframe>
+      </section>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+// Copy these from your Supabase project (Project Settings > API Keys)
+const SUPABASE_URL = "https://jthcemnudyknfweickps.supabase.co";
+const SUPABASE_KEY = "sb_publishable_UXIb5sncPCj9nQBfsNS1Eg_WUser4ob"; // never use the secret / service_role key
+
+// Supabase needs an email format, so ".com" is added to the Login ID behind the scenes
+const LOGIN_DOMAIN = "templatestore.com";
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = (id) => document.getElementById(id);
+
+let templates = [];
+let currentId = null;
+let shownUser = null;
+
+const say = (text) => { $("message").textContent = text; };
+
+// ---------- Login / Sign up ----------
+$("authForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = $("loginId").value.trim().toLowerCase();
+  const credentials = { email: `${id}@${LOGIN_DOMAIN}`, password: $("password").value };
+  const isSignup = e.submitter && e.submitter.value === "signup";
+
+  say("Please wait...");
+  const { data, error } = isSignup
+    ? await db.auth.signUp(credentials)
+    : await db.auth.signInWithPassword(credentials);
+
+  if (error) return say(error.message);
+  if (!data.session) return say("Turn off 'Confirm email' in Supabase, then try again with a new ID.");
+  say("");
+});
+
+$("logoutBtn").addEventListener("click", () => db.auth.signOut());
+
+db.auth.onAuthStateChange((_event, session) => {
+  const user = session ? session.user : null;
+  const userId = user ? user.id : null;
+  if (userId === shownUser) return; // ignore token refreshes so typing is not lost
+  shownUser = userId;
+
+  $("auth").hidden = !!user;
+  $("dashboard").hidden = !user;
+  templates = [];
+  openTemplate(null);
+  $("authForm").reset();
+
+  if (user) {
+    $("userName").textContent = user.email.split("@")[0];
+    setTimeout(loadTemplates, 0); // avoid calling Supabase inside this callback
+  }
+});
+
+// ---------- Templates ----------
+async function loadTemplates() {
+  const { data, error } = await db
+    .from("templates")
+    .select("id, title, content")
+    .order("updated_at", { ascending: false });
+  if (error) return say(error.message);
+  templates = data;
+  renderList();
+}
+
+function renderList() {
+  $("list").replaceChildren(...templates.map((t) => {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.textContent = t.title;
+    if (t.id === currentId) btn.className = "active";
+    btn.onclick = () => openTemplate(t);
+    li.append(btn);
+    return li;
+  }));
+}
+
+function openTemplate(t) {
+  currentId = t ? t.id : null;
+  $("title").value = t ? t.title : "";
+  $("code").value = t ? t.content : "";
+  $("fileInput").value = "";
+  $("preview").srcdoc = $("code").value;
+  renderList();
+}
+
+$("newBtn").addEventListener("click", () => openTemplate(null));
+$("code").addEventListener("input", () => { $("preview").srcdoc = $("code").value; });
+
+$("fileInput").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  $("code").value = await file.text();
+  if (!$("title").value) $("title").value = file.name.replace(/\.html?$/i, "").slice(0, 100);
+  $("preview").srcdoc = $("code").value;
+});
+
+$("saveBtn").addEventListener("click", async () => {
+  const title = $("title").value.trim();
+  const content = $("code").value;
+  if (!title || !content) return say("Enter a name and some HTML code.");
+
+  $("saveBtn").disabled = true;
+  const row = { title, content, updated_at: new Date().toISOString() };
+  const query = currentId
+    ? db.from("templates").update(row).eq("id", currentId)
+    : db.from("templates").insert(row);
+  const { data, error } = await query.select("id").single();
+  $("saveBtn").disabled = false;
+
+  if (error) return say(error.message);
+  currentId = data.id;
+  say("Saved.");
+  await loadTemplates();
+});
+
+$("deleteBtn").addEventListener("click", async () => {
+  if (!currentId || !confirm("Delete this template?")) return;
+  const { error } = await db.from("templates").delete().eq("id", currentId);
+  if (error) return say(error.message);
+  openTemplate(null);
+  say("Deleted.");
+  await loadTemplates();
+});
+
+$("downloadBtn").addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([$("code").value], { type: "text/html" }));
+  link.download = ($("title").value.trim() || "template") + ".html";
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+</script>
+</body>
+</html>
