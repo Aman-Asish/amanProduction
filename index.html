@@ -26,6 +26,10 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 iframe { width: 100%; height: 400px; border: 1px solid #ccd2dd; border-radius: 8px; background: #fff; }
 #message { text-align: center; min-height: 1.4em; margin: 0 0 8px; color: #8a4b00; }
+dialog { width: min(360px, calc(100% - 32px)); border: 0; border-radius: 12px; padding: 20px; }
+dialog::backdrop { background: #0008; }
+dialog button { width: 100%; }
+#signupMessage { color: #8a4b00; }
 @media (max-width: 700px) { .layout { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -35,15 +39,29 @@ iframe { width: 100%; height: 400px; border: 1px solid #ccd2dd; border-radius: 8
   <section id="auth" class="card">
     <h1>My Template Store</h1>
     <form id="authForm">
-      <label for="loginId">Login ID</label>
-      <input id="loginId" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+"
-             title="Letters, numbers and underscore only" autocomplete="username">
+      <label for="loginId">Email or Login ID</label>
+      <input id="loginId" required autocomplete="username">
       <label for="password">Password</label>
       <input id="password" type="password" required minlength="6" autocomplete="current-password">
-      <button type="submit" value="login">Login</button>
-      <button type="submit" value="signup" class="secondary">Create account</button>
+      <button type="submit">Login</button>
+      <button type="button" id="openSignup" class="secondary">Create account</button>
     </form>
   </section>
+
+  <dialog id="signupDialog">
+    <form id="signupForm">
+      <h2>Create account</h2>
+      <label for="signupEmail">Email</label>
+      <input id="signupEmail" type="email" required placeholder="xyz123@gmail.com" autocomplete="email">
+      <label for="signupPassword">Password</label>
+      <input id="signupPassword" type="password" required minlength="6" autocomplete="new-password">
+      <label for="signupConfirm">Confirm password</label>
+      <input id="signupConfirm" type="password" required minlength="6" autocomplete="new-password">
+      <p id="signupMessage" role="status"></p>
+      <button type="submit">Create account</button>
+      <button type="button" id="closeSignup" class="secondary">Cancel</button>
+    </form>
+  </dialog>
 
   <main id="dashboard" hidden>
     <header>
@@ -80,7 +98,7 @@ iframe { width: 100%; height: 400px; border: 1px solid #ccd2dd; border-radius: 8
 const SUPABASE_URL = "https://jthcemnudyknfweickps.supabase.co";
 const SUPABASE_KEY = "sb_publishable_UXIb5sncPCj9nQBfsNS1Eg_WUser4ob"; // never use the secret / service_role key
 
-// Supabase needs an email format, so ".com" is added to the Login ID behind the scenes
+// Added to old Login IDs (without @) so those accounts can still log in
 const LOGIN_DOMAIN = "templatestore.com";
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -92,21 +110,41 @@ let shownUser = null;
 
 const say = (text) => { $("message").textContent = text; };
 
-// ---------- Login / Sign up ----------
+// ---------- Login ----------
 $("authForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const id = $("loginId").value.trim().toLowerCase();
-  const credentials = { email: `${id}@${LOGIN_DOMAIN}`, password: $("password").value };
-  const isSignup = e.submitter && e.submitter.value === "signup";
+  const email = id.includes("@") ? id : `${id}@${LOGIN_DOMAIN}`;
 
   say("Please wait...");
-  const { data, error } = isSignup
-    ? await db.auth.signUp(credentials)
-    : await db.auth.signInWithPassword(credentials);
+  const { error } = await db.auth.signInWithPassword({ email, password: $("password").value });
+  say(error ? error.message : "");
+});
 
-  if (error) return say(error.message);
-  if (!data.session) return say("Turn off 'Confirm email' in Supabase, then try again with a new ID.");
+// ---------- Create account pop-up ----------
+const signupSay = (text) => { $("signupMessage").textContent = text; };
+
+$("openSignup").addEventListener("click", () => {
+  $("signupForm").reset();
+  signupSay("");
   say("");
+  $("signupDialog").showModal();
+});
+
+$("closeSignup").addEventListener("click", () => $("signupDialog").close());
+
+$("signupForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = $("signupEmail").value.trim().toLowerCase();
+  const password = $("signupPassword").value;
+  if (password !== $("signupConfirm").value) return signupSay("Passwords do not match.");
+
+  signupSay("Please wait...");
+  const { data, error } = await db.auth.signUp({ email, password });
+
+  if (error) return signupSay(error.message);
+  if (!data.session) return signupSay("Turn off 'Confirm email' in Supabase, or check this email address.");
+  $("signupDialog").close();
 });
 
 $("logoutBtn").addEventListener("click", () => db.auth.signOut());
