@@ -45,6 +45,13 @@ iframe { width: 100%; height: 400px; border: 2px solid var(--line); border-radiu
 #message { text-align: center; min-height: 1.4em; margin: 0 0 8px; color: #fff; font-weight: 600; }
 #signupMessage { color: #a3360f; text-align: center; }
 input:hover, textarea:hover { border-color: var(--main); box-shadow: 0 6px 16px #6c4cf133; }
+.modes { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.modes button { flex: 1; margin-top: 0; background: #ece9fb; color: var(--ink); }
+.modes button.active { background: linear-gradient(135deg, var(--main), #9b3fd0); color: #fff; outline: 3px solid #fff; }
+select { width: 100%; padding: 11px 13px; border: 2px solid var(--line); border-radius: 12px; font: inherit; background: #faf9ff; }
+select:hover { border-color: var(--main); }
+#yahooMode h3 { margin: 0; }
+#mailHead { height: 180px; }
 @media (max-width: 700px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
@@ -84,7 +91,43 @@ input:hover, textarea:hover { border-color: var(--main); box-shadow: 0 6px 16px 
       <h2>Welcome, <span id="userName"></span></h2>
       <button id="logoutBtn" class="secondary">Logout</button>
     </header>
-    <div class="layout">
+    <nav class="modes">
+      <button type="button" id="templateBtn">1. Save template</button>
+      <button type="button" id="yahooBtn">2. Yahoo content</button>
+    </nav>
+
+    <section id="yahooMode" class="card" hidden>
+      <h3>Yahoo newsletter content</h3>
+      <form id="yahooForm">
+        <label for="yahooEmail">Yahoo ID</label>
+        <input id="yahooEmail" type="email" required placeholder="name@yahoo.com">
+        <label for="yahooPass">Yahoo app passkey (not saved)</label>
+        <input id="yahooPass" type="password" required autocomplete="off">
+        <button type="submit" id="loadMail">Load latest 20 emails</button>
+      </form>
+      <div id="mailPicker" hidden>
+        <label for="mailList">Choose a newsletter</label>
+        <select id="mailList"></select>
+        <button type="button" id="openMail">Show content</button>
+      </div>
+      <div id="mailView" hidden>
+        <label for="mailSubject">Subject</label>
+        <input id="mailSubject" readonly>
+        <label for="mailFrom">From</label>
+        <input id="mailFrom" readonly>
+        <label for="mailId">Message-ID</label>
+        <input id="mailId" readonly>
+        <label for="mailHead">Head (email headers)</label>
+        <textarea id="mailHead" readonly spellcheck="false"></textarea>
+        <label for="mailBody">HTML body</label>
+        <textarea id="mailBody" readonly spellcheck="false"></textarea>
+        <h3>Preview</h3>
+        <iframe id="mailPreview" sandbox title="Newsletter preview"></iframe>
+        <button type="button" id="useMail">Use body as template</button>
+      </div>
+    </section>
+
+    <div class="layout" id="templateMode" hidden>
       <aside class="card">
         <button id="newBtn">+ New template</button>
         <ul id="list"></ul>
@@ -176,11 +219,100 @@ db.auth.onAuthStateChange((_event, session) => {
   templates = [];
   openTemplate(null);
   $("authForm").reset();
+  $("yahooForm").reset();
+  $("mailList").replaceChildren();
+  $("mailPicker").hidden = true;
+  clearMail();
 
   if (user) {
+    setMode(savedMode());
     $("userName").textContent = user.email.split("@")[0];
     setTimeout(loadTemplates, 0); // avoid calling Supabase inside this callback
   }
+});
+
+// ---------- Choose a mode ----------
+const prefKey = () => `mode:${shownUser}`;
+
+function setMode(mode) {
+  $("templateMode").hidden = mode !== "template";
+  $("yahooMode").hidden = mode !== "yahoo";
+  $("templateBtn").className = mode === "template" ? "active" : "";
+  $("yahooBtn").className = mode === "yahoo" ? "active" : "";
+  say(mode ? "" : "Choose an option to continue.");
+}
+
+function chooseMode(mode) {
+  setMode(mode);
+  try { localStorage.setItem(prefKey(), mode); } catch {} // remember the choice in this browser
+}
+
+function savedMode() {
+  try { return localStorage.getItem(prefKey()); } catch { return null; }
+}
+
+$("templateBtn").addEventListener("click", () => chooseMode("template"));
+$("yahooBtn").addEventListener("click", () => chooseMode("yahoo"));
+
+// ---------- Klaviyo filter ----------
+const KLAVIYO = /klaviyo|klclick\d*\.com|kmail-lists|x-kmail-/i;
+
+// ---------- Yahoo content ----------
+function clearMail() {
+  $("mailView").hidden = true;
+  ["mailSubject", "mailFrom", "mailId", "mailHead", "mailBody"].forEach((id) => { $(id).value = ""; });
+  $("mailPreview").srcdoc = "";
+}
+
+async function yahoo(extra) {
+  const body = { email: $("yahooEmail").value.trim(), appPassword: $("yahooPass").value.replace(/\s/g, ""), ...extra };
+  const owner = shownUser;
+  $("loadMail").disabled = $("openMail").disabled = true;
+  say("Connecting to Yahoo...");
+  const { data, error } = await db.functions.invoke("yahoo-mail", { body });
+  $("loadMail").disabled = $("openMail").disabled = false;
+  if (owner !== shownUser) return null; // logged out while waiting
+  if (error) {
+    const details = await error.context?.json?.().catch(() => null);
+    say(details?.error || details?.message || error.message);
+    return null;
+  }
+  say("");
+  return data;
+}
+
+$("yahooForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("mailPicker").hidden = true;
+  clearMail();
+  const data = await yahoo();
+  if (!data) return;
+  if (!data.emails.length) return say("Inbox is empty.");
+  $("mailList").replaceChildren(...data.emails.map((m) => new Option(`${m.subject} (${m.from})`, m.uid)));
+  $("mailPicker").hidden = false;
+});
+
+$("openMail").addEventListener("click", async () => {
+  clearMail();
+  const mail = await yahoo({ uid: Number($("mailList").value) });
+  if (!mail) return;
+  if (mail.blocked) return say("Cancelled: this newsletter contains Klaviyo content.");
+  $("mailSubject").value = mail.subject;
+  $("mailFrom").value = mail.from;
+  $("mailId").value = mail.messageId;
+  $("mailHead").value = mail.head;
+  $("mailBody").value = mail.body;
+  $("mailPreview").srcdoc = mail.body;
+  $("mailView").hidden = false;
+});
+
+$("useMail").addEventListener("click", () => {
+  openTemplate(null);
+  $("title").value = $("mailSubject").value.slice(0, 100);
+  $("code").value = $("mailBody").value;
+  $("preview").srcdoc = $("code").value;
+  chooseMode("template");
+  say("Check it, then click Save.");
 });
 
 // ---------- Templates ----------
@@ -230,6 +362,7 @@ $("saveBtn").addEventListener("click", async () => {
   const title = $("title").value.trim();
   const content = $("code").value;
   if (!title || !content) return say("Enter a name and some HTML code.");
+  if (KLAVIYO.test(title + content)) return say("Cancelled: Klaviyo content cannot be saved.");
 
   $("saveBtn").disabled = true;
   const row = { title, content, updated_at: new Date().toISOString() };
