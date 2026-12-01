@@ -269,14 +269,24 @@ async function yahoo(extra) {
   const owner = shownUser;
   $("loadMail").disabled = $("openMail").disabled = true;
   say("Connecting to Yahoo...");
-  const { data, error } = await db.functions.invoke("yahoo-mail", { body });
-  $("loadMail").disabled = $("openMail").disabled = false;
-  if (owner !== shownUser) return null; // logged out while waiting
-  if (error) {
-    const details = await error.context?.json?.().catch(() => null);
-    say(details?.error || details?.message || error.message);
-    return null;
+
+  let data = null, errorText = "";
+  try {
+    const { data: s } = await db.auth.getSession();
+    const res = await fetch("/.netlify/functions/yahoo-mail", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.session?.access_token || ""}` },
+      body: JSON.stringify(body),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (res.ok) data = out; else errorText = out.error || `Request failed (${res.status})`;
+  } catch (e) {
+    errorText = e.message;
   }
+
+  $("loadMail").disabled = $("openMail").disabled = false;
+  if (owner !== shownUser) return null;
+  if (errorText) { say(errorText); return null; }
   say("");
   return data;
 }
