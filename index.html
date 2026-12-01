@@ -44,6 +44,7 @@ header button { margin-top: 0; }
 iframe { width: 100%; height: 400px; border: 2px solid var(--line); border-radius: 14px; background: #fff; }
 #message { text-align: center; min-height: 1.4em; margin: 0 0 8px; color: #fff; font-weight: 600; }
 #signupMessage { color: #a3360f; text-align: center; }
+input:hover, textarea:hover { border-color: var(--main); box-shadow: 0 6px 16px #6c4cf133; }
 @media (max-width: 700px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
@@ -93,7 +94,7 @@ iframe { width: 100%; height: 400px; border: 2px solid var(--line); border-radiu
         <input id="title" maxlength="100">
         <label for="fileInput">Upload an .html file (optional)</label>
         <input id="fileInput" type="file" accept=".html,.htm">
-        <label for="code">HTML code</label>
+        <label for="code">HTML body</label>
         <textarea id="code" spellcheck="false" placeholder="Paste your HTML here"></textarea>
         <div class="actions">
           <button id="saveBtn">Save</button>
@@ -235,12 +236,12 @@ $("saveBtn").addEventListener("click", async () => {
   const query = currentId
     ? db.from("templates").update(row).eq("id", currentId)
     : db.from("templates").insert(row);
-  const { data, error } = await query.select("id").single();
+  const { error } = await query.select("id").single();
   $("saveBtn").disabled = false;
 
   if (error) return say(error.message);
-  currentId = data.id;
-  say("Saved.");
+  openTemplate(null); // clear the form, ready for a new template
+  say("Saved. Ready for a new template.");
   await loadTemplates();
 });
 
